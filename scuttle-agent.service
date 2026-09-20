@@ -1,0 +1,22 @@
+[Unit]
+Description=scuttle agent — DNS-flag distributed kill switch detector
+Documentation=file:///usr/local/lib/scuttle/DESIGN.md
+# フラグは外部 (Cloudflare) にあるので、ネットワークが上がるまで起動しても意味がない。
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# 設定は agent.sh 自身が /etc/scuttle.env から読む (EnvironmentFile は使わない)。
+# fire.sh も同じファイルを読むので、読み方を 1 か所に揃えるため。
+ExecStart=/usr/local/lib/scuttle/agent.sh
+# 発動時 agent は exit 0 する。on-failure なら再起動されず、同じ KILL に対して二重に fire を試みない。
+# 設定ミスや一時的な失敗 (exit 1) は再起動して回復させる。
+Restart=on-failure
+RestartSec=5
+# トークンを扱うので、他ユーザーから環境やプロセス情報を見えにくくしておく (root で動く前提)。
+ProtectHome=yes
+NoNewPrivileges=no
+
+[Install]
+WantedBy=multi-user.target

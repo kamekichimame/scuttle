@@ -43,7 +43,7 @@ scuttle は、ホームラボの複数ノードを **1 回の操作で自律的�
 2. **Pull 型・自律動作** — 各ノードは外向き通信でフラグを監視し、自分で自分を落とす。ノード同士は互いに依存せず、通信もしない。ノードに受信ポートを開けない。ノード追加はエージェントを入れるだけ。
 3. **Fail-open** — フラグが読めない（ネットワーク障害、API 障害）ときは何もしない。停電やネットワーク断で全台が落ちる事故を起こさない。
 4. **電源断には必ず到達する** — 前段の処理（LUKS close、Vault seal）が失敗・タイムアウトしても、電源断は必ず実行する。電源断そのものが RAM 上の鍵を消すため、前段は「きれいに終わればなお良い」程度の位置付け。
-5. **ノード固有の処理と共通処理を分離する** — 共通の枠組み（検出、タイムアウト制御、電源断、dry-run）は 1 か所に置き、ノード固有の処理はプロファイルとして小さく切り出す。
+5. **ノード固有の処理と共通処理を分離する** — 共通の枠組み（検出、タイムアウト制御、電源断、dry-run）は 1 か所に置き、ノード固有の手順と値は **1 ノード = 1 ファイル**のノードスクリプトに閉じ込める。`.env` にノード固有の値を持ち込まない。
 6. **秘密情報はコミットしない** — トークン等は `.env` に置き、`.env.example` で用途と取得方法を説明する。
 7. **手作業はスクリプトに隠さず README に書く** — レコード作成、トークン発行、Shortcut 作成、復旧手順は文書化する。
 
@@ -67,13 +67,13 @@ flowchart TB
 
     subgraph nodes["参加ノード（それぞれ自律的に動作）"]
         subgraph n1["メディアサーバー"]
-            a1["scuttle-agent"] --> f1["scuttle-fire<br/>profile: media"]
+            a1["scuttle-agent"] --> f1["scuttle-fire<br/>profiles/local-media-server.sh"]
         end
         subgraph n2["Vault VPS"]
-            a2["scuttle-agent"] --> f2["scuttle-fire<br/>profile: vault"]
+            a2["scuttle-agent"] --> f2["scuttle-fire<br/>profiles/vps-hashicorp-vault.sh"]
         end
         subgraph n3["その他ノード"]
-            a3["scuttle-agent"] --> f3["scuttle-fire<br/>profile: generic"]
+            a3["scuttle-agent"] --> f3["scuttle-fire<br/>profiles/generic.sh"]
         end
     end
 
@@ -121,7 +121,7 @@ Shortcuts の「URL の内容を取得」で Cloudflare API を直接呼ぶ。�
 | **OK** | 同じエンドポイントに `{"content":"OK"}` |
 
 - 認証: `Authorization: Bearer <Edit トークン>`。トークン権限は `Zone.DNS: Edit`、対象ゾーンは 1 つに限定。
-- KILL Shortcut は Face ID 認証を必須にし、誤操作・盗難時の即時発動を防ぐ。
+- KILL Shortcut は先頭に確認ダイアログ（キャンセル付きアラート）を置いて誤タップを防ぐ。iOS のアプリロック (Face ID) が使えるなら Shortcuts アプリに掛ける。
 - iOS Shortcuts はクライアント証明書 (mTLS) を扱えないため、認証はベアラートークン方式とする。
 
 ### 4.3 検出器: `scuttle-agent`
@@ -147,19 +147,32 @@ Shortcuts の「URL の内容を取得」で Cloudflare API を直接呼ぶ。�
 - 依存は `curl` と `jq` のみ。
 - `--dry-run`: 発動と判定した事実をログに出すだけで fire を呼ばず、監視を続ける。API/DoH への通信は実際に行う。
 
-### 4.4 執行器: `scuttle-fire` とプロファイル
+### 4.4 執行器: `scuttle-fire` とノードスクリプト
 
-発動シーケンスの枠組み。ノード固有の処理（Phase 1）は `profiles/<name>.sh` に委譲し、共通処理（Phase 2: 電源断）は自身が実行する。
+発動シーケンスの枠組み。ノード固有の処理（Phase 1）は `profiles/<node>.sh` に委譲し、共通処理（Phase 2: 電源断）は自身が実行する。
 
 ```
 1. /etc/scuttle.env を読む
 2. profiles/${SCUTTLE_PROFILE}.sh を source する（phase1 関数が定義される）
-   プロファイルが無い場合も Phase 2 には必ず到達させる（phase1 を空関数にする）
+   ファイルが無い場合も Phase 2 には必ず到達させる（phase1 を空関数にする）
 3. Phase 1: phase1 を 10 秒のタイムアウト付きで実行
 4. Phase 2: Phase 1 の成否にかかわらず電源断
 ```
 
-各プロファイルは **`phase1` 関数を 1 つ定義するだけ**である。`run` ヘルパーを通してコマンドを実行することで、dry-run の制御をプロファイル側に漏らさない。
+#### ノードスクリプトの契約
+
+`profiles/` には `generic.sh`（Phase 1 なし）と、**ノード 1 台につき 1 ファイル**のノードスクリプトだけを置く。役割の型（「メディアサーバー用」「Vault 用」）を作ってパラメータ化するのではなく、そのノードの手順と値をそのファイルに直書きする。
+
+| 要素 | 必須 | 内容 |
+|---|---|---|
+| ヘッダコメント | 必須 | 役割、要求する秘密（`.env` の変数名）、依存コマンド。このファイルがそのノードの唯一の説明書になる |
+| 値の定義 | 任意 | マウント先、mapper 名、コンテナ名、アドレス等をファイル先頭のシェル変数として定義する |
+| `phase1()` | 必須 | 発動時に `scuttle-fire` がタイムアウト付きで呼ぶ |
+| `profile_check()` | 任意 | インストール時に `install.sh` が呼ぶ。依存コマンド・秘密・デバイスの存在を検証し、失敗すればインストールを中止させる |
+
+- 破壊的コマンドは `run` ヘルパーを通す。dry-run の制御をノードスクリプト側に漏らさないため。
+- **秘密はノードスクリプトに書かない**。git で管理されるファイルだからである。秘密は `.env` に置き、ノードスクリプトは変数名で参照する。
+- 同じ役割のノードが複数あっても、共通ライブラリに切り出さずファイルを複製してよい。1 ファイルを読めばそのノードの全てが分かることを、重複排除より優先する。
 
 ### 4.5 systemd との統合
 
@@ -168,7 +181,7 @@ Shortcuts の「URL の内容を取得」で Cloudflare API を直接呼ぶ。�
 | `scuttle-agent.service` | 常駐 (`Restart=on-failure`) | 検出器。発動時は正常終了して再起動されない |
 | `scuttle-fire` | `systemd-run` による transient unit | 執行器。`DefaultDependencies=no` で起動する |
 
-`DefaultDependencies=no` にする理由: 既定では unit に `Conflicts=shutdown.target` が付き、電源断の処理が始まると unit ごと停止される。執行器は電源断を自分で開始したあと、それが完了しない場合のフォールバック（§7.2）を実行する必要があるため、shutdown トランザクションに巻き込まれてはならない。
+`DefaultDependencies=no` にする理由: 既定では unit に `Conflicts=shutdown.target` が付き、systemd の shutdown トランザクションが始まると unit ごと停止される。Phase 2 の主経路（`systemctl poweroff -ff`）は systemd を経由しないのでこの問題は起きないが、フォールバックの SysRq `o` は graceful shutdown を開始する（§7.2）。その途中で執行器が殺されると、さらに後段のフォールバックに進めなくなるため、shutdown トランザクションの対象から外しておく。
 
 ---
 
@@ -181,10 +194,10 @@ sequenceDiagram
     autonumber
     participant P as iPhone
     participant CF as Cloudflare DNS
-    participant AM as agent (media)
-    participant FM as fire (media)
-    participant AV as agent (vault)
-    participant FV as fire (vault)
+    participant AM as agent (media server)
+    participant FM as fire (media server)
+    participant AV as agent (vault vps)
+    participant FV as fire (vault vps)
     participant V as Vault
 
     P->>CF: PATCH TXT = KILL:<now>
@@ -204,15 +217,15 @@ sequenceDiagram
     AV->>FV: systemd-run scuttle-fire
     AV-->>AV: exit 0
 
-    par Phase 1 (media, 10s 上限)
+    par Phase 1 (media server, 10s 上限)
         FM->>FM: docker kill → umount -l → cryptsetup close
-    and Phase 1 (vault, 10s 上限)
+    and Phase 1 (vault vps, 10s 上限)
         FV->>V: PUT /v1/sys/seal（失敗なら docker stop）
         Note over V: barrier key を RAM から消去
     end
 
-    FM->>FM: Phase 2: SysRq s,u,o → poweroff -ff
-    FV->>FV: Phase 2: SysRq s,u,o → poweroff -ff
+    FM->>FM: Phase 2: sync, SysRq s,u → systemctl poweroff -ff
+    FV->>FV: Phase 2: sync, SysRq s,u → systemctl poweroff -ff
 ```
 
 ### 5.2 agent の状態遷移
@@ -264,11 +277,11 @@ DoH のキャッシュにより、解除（`OK`）直後に再起動したノー
 
 ## 7. 発動シーケンスの詳細
 
-### 7.1 Phase 1: ノードプロファイル
+### 7.1 Phase 1: ノードスクリプト
 
-Phase 1 全体を 10 秒で打ち切り、Phase 2 へ進む。
+Phase 1 全体を 10 秒で打ち切り、Phase 2 へ進む。以下は現在のノードスクリプトの内容。
 
-#### `media` — メディアサーバー
+#### `local-media-server.sh` — 自宅のメディアサーバー
 
 ```mermaid
 flowchart LR
@@ -293,19 +306,21 @@ flowchart LR
 - **close 失敗は非致命**: 段 5 まで失敗しても電源断で RAM 上の鍵は消えるため、結果には影響しない。
 - LUKS デバイスは mapper 名で参照する。`/dev/sdX` はブートごとに変わりうる。
 - root ファイルシステムが載ったディスクは close できない（マウント中）。電源断で同等の保護が得られる。
-- Vault の seal はこのプロファイルでは行わない。Vault VPS 自身のエージェントが同じフラグを見て seal する（§3「ノード間」）。
+- Vault の seal はこのノードでは行わない。Vault VPS 自身のエージェントが同じフラグを見て seal する（§3「ノード間」）。
 
-#### `vault` — Vault VPS
+#### `vps-hashicorp-vault.sh` — Vault VPS
 
 ```
-PUT http://127.0.0.1:8200/v1/sys/seal   (seal 専用トークン, timeout 5s)
-  失敗なら docker stop -t 5 <vault container>
+PUT http://<NetBird IP>:8200/v1/sys/seal   (seal 専用トークン, timeout 5s)
+  失敗なら docker stop -t 5 hashicorp-vault
 ```
+
+- Vault のリスナーは NetBird の IP にしかバインドしていないため、`127.0.0.1` ではなくそのノードの NetBird IP を使う。
 
 - seal を優先する理由: barrier key を即座に RAM から消す、Vault として正規の操作である。
 - `docker stop` は API が応答しない場合の保険。プロセス終了によって同じ効果を得る。
 
-#### `generic` — その他
+#### `generic.sh` — その他
 
 Phase 1 は空。Phase 2 のみ実行する。
 
@@ -313,15 +328,23 @@ Phase 1 は空。Phase 2 のみ実行する。
 
 ```
 sync
-echo s > /proc/sysrq-trigger    # 全ファイルシステムを sync
-echo u > /proc/sysrq-trigger    # 読み取り専用で再マウント
-echo o > /proc/sysrq-trigger    # 電源断
-3 秒待って生きていたら: systemctl poweroff -ff
+echo s > /proc/sysrq-trigger                        # 緊急 sync
+echo u > /proc/sysrq-trigger                        # 全ファイルシステムを読み取り専用で再マウント
+systemctl poweroff -ff                              # 主経路: reboot(2) を直接呼ぶ
+--- ここから下は上が失敗した場合のフォールバック（各 3〜5 秒待って次へ） ---
+poweroff -f                                         # 非 systemd ホスト向け
+echo /nonexistent > /proc/sys/kernel/poweroff_cmd   # SysRq o を純カーネル強制電源断にする仕込み
+echo o > /proc/sysrq-trigger                        # 強制電源断（下記）
+echo b > /proc/sysrq-trigger                        # 最終手段: 即時再起動
 ```
 
-- **graceful shutdown を行わない理由**: 押収シナリオでは秒単位の速さと確実さが最優先である。Postgres は WAL、S3 ストレージは fsync により電源断に対して crash-safe であり、データは壊れない。`systemctl poweroff` は停止に失敗した unit を最大 90 秒待つため採用しない。
-- `kernel.sysrq` が SysRq `o` を許可している必要がある（Ubuntu 既定値 176 は許可）。
-- `systemctl poweroff -ff` は systemd を経由せず直接 `reboot(2)` を呼ぶ。SysRq が無効な環境向けのフォールバック。
+- **graceful shutdown を行わない理由**: 押収シナリオでは秒単位の速さと確実さが最優先である。Postgres は WAL、S3 ストレージは fsync により電源断に対して crash-safe であり、データは壊れない。通常の `systemctl poweroff` は停止に失敗した unit を最大 90 秒待つため採用しない。
+- **`systemctl poweroff -ff` を主経路にする理由**: systemd (PID 1) を経由せず `reboot(2)` を直接呼ぶ唯一の標準的な手段であり、即座にカーネルが電源を切る。その前に SysRq `s`/`u` でファイルシステムを同期・読み取り専用にしておくことで、次回起動時の fsck を軽くする。
+- **`poweroff -f`**: systemd 環境では `systemctl poweroff -f`（`-f` 1 つ）と同じで、unit の停止は飛ばすが PID 1 に依頼する。主経路が失敗した状況で効く見込みは薄いが、systemd でないホスト（busybox / sysvinit）では直接の syscall になるため、`generic.sh` を使う雑多なノードのために残す。
+- **SysRq `o` と `kernel.poweroff_cmd`**: `o` は「orderly poweroff」で、カーネルはまず `kernel.poweroff_cmd`（既定 `/sbin/poweroff`、systemd 環境では `systemctl poweroff`）を起動する。そのままでは通常の graceful shutdown になり、速さの要件を満たさない。カーネルが自ら `emergency_sync()` → `kernel_power_off()` を実行するのは、このコマンドの exec に失敗したときだけなので、存在しないパスを書いてから `o` を送ることで、ユーザー空間（`systemctl` バイナリ、PID 1）に一切依存しない即時電源断の経路にする。
+- **SysRq `b`**: `emergency_restart()` を直接呼ぶ、カーネル内で最も無条件な操作。電源断ではなく再起動なので RAM は通電したままだが、root も media HDD も LUKS なので再起動後はパスフレーズ待ちで止まり、データは読めない。動き続けるよりは良いので最終手段として置く。
+- `kernel.sysrq` が `s` (16), `u` (32), `o`/`b` (128) を許可している必要がある（Ubuntu 既定値 176 は全て許可）。許可されていなくても `systemctl poweroff -ff` は動くので、電源断自体は成立する。
+- **残る限界**: `reboot(RB_POWER_OFF)` はカーネルに `pm_power_off` が無い環境（ACPI 電源断に非対応の VM 等）では halt になり、CPU は止まるが RAM は通電したままになる。一般的な x86 サーバーと VPS では起きない。
 
 ---
 
@@ -329,7 +352,7 @@ echo o > /proc/sysrq-trigger    # 電源断
 
 | 観点 | 評価 |
 |---|---|
-| Edit トークンの漏洩（iPhone 盗難等） | 全台停止の DoS が可能。**データ漏洩には至らない**（むしろ保護される）。Face ID 必須の Shortcut と定期ローテーションで緩和 |
+| Edit トークンの漏洩（iPhone 盗難等） | 全台停止の DoS が可能。**データ漏洩には至らない**（むしろ保護される）。ただし Cloudflare のトークンはレコード単位ではなく**ゾーン単位**でしかスコープできないため、フラグと同じゾーンにある他のレコード（VPN 管理サーバーの名前等）も書き換えられる。専用ゾーンに分離すればこの影響は消えるが、本設計では同一ゾーンを許容し、Shortcut の確認ダイアログ、定期ローテーション、Client IP 制限・短い TTL（テスト用トークン）で緩和する |
 | Read トークンの漏洩（ノード押収等） | フラグの値が読めるだけ。実害なし |
 | 偽の KILL の注入 | API・DoH ともに TLS で Cloudflare を認証しているため、Cloudflare アカウント侵害が必要。署名検証は不要と判断 |
 | レコード名の露出 | 誰でも値を読めるようになるが、値に秘密は含まれない |
@@ -342,21 +365,27 @@ echo o > /proc/sysrq-trigger    # 電源断
 
 ## 9. 設定
 
-ノード固有の値は `/etc/scuttle.env`（root, 0600）に置く。`.env.example` をリポジトリにコミットし、各ノードで `.env` を手書きして `install.sh` が配置する。
+設定は 2 か所に分かれる。
 
-| 変数 | 使うプロファイル | 用途 |
+| 置き場所 | 内容 | git 管理 |
 |---|---|---|
-| `SCUTTLE_PROFILE` | 全て | `media` / `vault` / `generic` |
-| `SCUTTLE_CF_ZONE_ID` | 全て | API 読取り対象ゾーン |
-| `SCUTTLE_CF_RECORD_ID` | 全て | API 読取り対象レコード |
-| `SCUTTLE_CF_READ_TOKEN` | 全て | `Zone.DNS: Read` のみのトークン |
-| `SCUTTLE_RECORD_NAME` | 全て | DoH 用のレコード FQDN |
-| `SCUTTLE_KILL_CONTAINERS` | media | LUKS デバイスを使用中のコンテナ名（空白区切り） |
-| `SCUTTLE_MEDIA_MOUNT` | media | LUKS ボリュームのマウント先 |
-| `SCUTTLE_LUKS_MAPPER` | media | LUKS mapper 名 |
-| `SCUTTLE_VAULT_ADDR` | vault | Vault のアドレス（通常 `http://127.0.0.1:8200`） |
-| `SCUTTLE_VAULT_SEAL_TOKEN` | vault | `sys/seal` のみ許可されたトークン |
-| `SCUTTLE_VAULT_CONTAINER` | vault | `docker stop` 対象のコンテナ名 |
+| `profiles/<node>.sh` | ノード固有の**手順と値**（マウント先、mapper 名、コンテナ名、アドレス） | する |
+| `/etc/scuttle.env`（root, 0600） | 全ノード共通の設定と、**秘密** | しない（`.env.example` のみコミット） |
+
+`.env` の変数:
+
+| 変数 | 用途 |
+|---|---|
+| `SCUTTLE_PROFILE` | 使うノードスクリプト名（`profiles/<この値>.sh`）。必須。存在しなければ `install.sh` は中止する |
+| `SCUTTLE_CF_ZONE_ID` | API 読取り対象ゾーン |
+| `SCUTTLE_CF_RECORD_ID` | API 読取り対象レコード |
+| `SCUTTLE_CF_READ_TOKEN` | `Zone.DNS: Read` のみのトークン |
+| `SCUTTLE_RECORD_NAME` | DoH 用のレコード FQDN |
+| `SCUTTLE_DRY_RUN` | `1` で発動せずログのみ |
+| `SCUTTLE_POLL_INTERVAL` `SCUTTLE_HTTP_TIMEOUT` `SCUTTLE_DOH_REQUIRE_AD` `SCUTTLE_PHASE1_TIMEOUT` | 調整値（通常は既定のまま） |
+| `SCUTTLE_VAULT_SEAL_TOKEN` | `vps-hashicorp-vault.sh` が要求する秘密。`sys/seal` のみ許可されたトークン |
+
+ノードスクリプトが新たな秘密を要求する場合は、`.env.example` の「ノードスクリプトが要求する秘密」の節に、どのスクリプトが使うかを添えて追記する。
 
 ---
 
@@ -365,12 +394,12 @@ echo o > /proc/sysrq-trigger    # 電源断
 ```
 scuttle/
   agent.sh                  検出器（全ノード共通、--dry-run 対応）
-  fire.sh                   執行器の枠組み（Phase 1 をプロファイルに委譲、Phase 2 は共通）
-  lib.sh                    log / run（dry-run 時は表示のみ）/ with_timeout などの共通関数
-  profiles/
-    media.sh                phase1: docker kill → fuser -km → umount -lf → luksClose (失敗時 dmsetup --force)
-    vault.sh                phase1: sys/seal → 失敗なら docker stop
+  fire.sh                   執行器の枠組み（Phase 1 をノードスクリプトに委譲、Phase 2 は共通）
+  lib.sh                    log / run（dry-run 時は表示のみ）/ need / require_vars などの共通関数
+  profiles/                 generic.sh と、ノード 1 台につき 1 ファイル
     generic.sh              phase1: なし
+    local-media-server.sh   phase1: docker kill → fuser -km → umount -lf → luksClose (失敗時 dmsetup --force)
+    vps-hashicorp-vault.sh  phase1: sys/seal → 失敗なら docker stop
   scuttle-agent.service     systemd unit
   install.sh                /usr/local/lib/scuttle/ へ配置、.env → /etc/scuttle.env、unit 有効化（冪等）
   .env.example              全変数の用途と取得方法
@@ -378,8 +407,8 @@ scuttle/
   DESIGN.md                 本書
 ```
 
-- 全ノードに同じディレクトリ一式を配布し、どのプロファイルを使うかは `.env` の `SCUTTLE_PROFILE` が決める。ノード別ブランチや別ファイル群は持たない。
-- 新しい種類のノードを追加するときは `profiles/` にファイルを 1 つ足し、`.env.example` に変数を追記する。既存ノードには影響しない。
+- 全ノードに同じディレクトリ一式を配布し、どのノードスクリプトを使うかは `.env` の `SCUTTLE_PROFILE` が決める。ノード別ブランチは持たない。
+- ノードを追加するときは `profiles/<node>.sh` を 1 つ書き、そのノードの `.env` で `SCUTTLE_PROFILE` を指す。秘密が必要なら `.env.example` に追記する。既存ノードには影響しない。
 
 ---
 
@@ -411,10 +440,11 @@ sudo ./install.sh           # 冪等。更新時も同じ
 
 | 段階 | 内容 | 破壊性 |
 |---|---|---|
-| 1 | `agent --dry-run` + `fire --dry-run`。本番レコードに KILL を書き、判定とログを確認 | なし |
-| 2 | loop デバイス上のテスト用 LUKS ボリュームを `SCUTTLE_LUKS_MAPPER` に指定し、`fire --no-poweroff` で Phase 1 を実走 | テスト用ボリュームのみ |
-| 3 | Vault dev モードのテストインスタンスに対して seal を確認 | テストインスタンスのみ |
-| 4 | 各ノードで実際に電源断まで通し、復旧手順を検証 | 本番。計画停止として実施 |
+| 1 | 本番ノードで `SCUTTLE_DRY_RUN=1` のまま導入し、本番レコードに KILL を書いて判定とログを確認。`fire --dry-run` で Phase 1 の手順を確認 | なし |
+| 2 | Mac 上の Linux VM に使い捨ての環境（loop デバイス上の LUKS ボリューム、Vault dev インスタンス）を作り、VM 用のノードスクリプトで発動 → 実際の電源断 → 再起動後に古い KILL を無視することまで通す。フラグは本番ゾーンに追加した**テスト専用の TXT レコード**を使い、本物の API / DoH 経路を検証する | VM のみ |
+| 3 | 各本番ノードで実際に電源断まで通し、復旧手順を検証 | 本番。計画停止として実施 |
+
+段階 2 のテスト用 Edit トークンは、Cloudflare がレコード単位のスコープを持たないためゾーン全体を編集できる。Client IP 制限と短い TTL を付け、Mac 側にだけ置き、VM には Read トークンしか渡さない。
 
 ---
 
