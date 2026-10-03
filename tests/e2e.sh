@@ -81,14 +81,33 @@ ENV
 }
 
 do_stage_a() {
+  hdr "stage-a: --dry-run wins over SCUTTLE_DRY_RUN=0 in .env"
+  vmroot "bash -s reopen" < "$HERE/vm-setup.sh" >/dev/null
+  # --no-poweroff も付ける。--dry-run が効かない退行が起きても VM を落とさず、FAIL として報告させるため
+  local out; out="$(vmroot "/usr/local/lib/scuttle/fire.sh --dry-run --no-poweroff" 2>&1 || true)"
+  check "fire --dry-run: dry_run=1" "dry_run=1" "$out"
+  check "fire --dry-run: seal only logged" "[dry-run] curl" "$out"
+  local st; st="$(vmroot "bash -s status" < "$HERE/vm-setup.sh" 2>/dev/null)"
+  check "fire --dry-run: mapper still present" "mapper:  present" "$st"
+  check "fire --dry-run: vault still unsealed" "sealed=false" "$st"
+  out="$(vmroot "/usr/local/lib/scuttle/agent.sh --dry-run --once" 2>&1 || true)"
+  check "agent --dry-run: dry_run=1" "dry_run=1" "$out"
+
+  hdr "stage-a: fire reaches phase2 even without a readable .env"
+  # 既定値は実走なので --no-poweroff で止める。profile=generic なので Phase 1 では何も起きない
+  out="$(vmroot "SCUTTLE_ENV_FILE=/nonexistent /usr/local/lib/scuttle/fire.sh --no-poweroff" 2>&1 || true)"
+  check "missing .env: continues" "continuing with defaults" "$out"
+  check "missing .env: generic profile" "profile=generic dry_run=0" "$out"
+  check "missing .env: reaches phase2" "phase2 skipped (--no-poweroff)" "$out"
+
   hdr "stage-a: fire --no-poweroff, normal path"
   vmroot "bash -s reopen" < "$HERE/vm-setup.sh" >/dev/null
-  local out; out="$(vmroot "/usr/local/lib/scuttle/fire.sh --no-poweroff" 2>&1 || true)"
+  out="$(vmroot "/usr/local/lib/scuttle/fire.sh --no-poweroff" 2>&1 || true)"
   check "vault sealed via API" "vault sealed via API" "$out"
   check "cryptsetup close ran" "[run] timeout 2 cryptsetup close scuttle_test" "$out"
   check "phase1 completed" "phase1 completed" "$out"
   check "phase2 skipped" "phase2 skipped (--no-poweroff)" "$out"
-  local st; st="$(vmroot "bash -s status" < "$HERE/vm-setup.sh" 2>/dev/null)"
+  st="$(vmroot "bash -s status" < "$HERE/vm-setup.sh" 2>/dev/null)"
   check "mapper gone" "mapper:  absent" "$st"
   check "vault sealed" "sealed=true" "$st"
 

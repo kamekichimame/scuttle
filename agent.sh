@@ -20,9 +20,10 @@ source "$SCUTTLE_DIR/lib.sh"
 
 ENV_FILE="${SCUTTLE_ENV_FILE:-/etc/scuttle.env}"
 ONCE=0
+DRY_RUN_FLAG=0
 for arg in "$@"; do
   case "$arg" in
-    --dry-run) export SCUTTLE_DRY_RUN=1 ;;
+    --dry-run) DRY_RUN_FLAG=1 ;;
     --once)    ONCE=1 ;;
     -h|--help) sed -n '2,13p' "$0"; exit 0 ;;
     *)         die "unknown argument: $arg" ;;
@@ -31,6 +32,9 @@ done
 
 load_env "$ENV_FILE"
 # .env 側の SCUTTLE_DRY_RUN=1 も有効にする。unit ファイルを触らずに dry-run へ切り替えられるようにするため。
+# --dry-run は .env より優先する。load_env より前に設定すると .env の SCUTTLE_DRY_RUN="0" で上書きされる。
+# unit は引数なしで起動するので、この分岐は常駐の agent には影響しない。
+if (( DRY_RUN_FLAG )); then SCUTTLE_DRY_RUN=1; fi
 export SCUTTLE_DRY_RUN="${SCUTTLE_DRY_RUN:-0}"
 require_vars SCUTTLE_PROFILE SCUTTLE_CF_ZONE_ID SCUTTLE_CF_RECORD_ID SCUTTLE_CF_READ_TOKEN SCUTTLE_RECORD_NAME \
   || exit 1

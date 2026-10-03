@@ -20,10 +20,11 @@ source "$SCUTTLE_DIR/lib.sh"
 
 ENV_FILE="${SCUTTLE_ENV_FILE:-/etc/scuttle.env}"
 NO_POWEROFF=0
+DRY_RUN_FLAG=0
 PROFILE_OVERRIDE=""
 while (( $# > 0 )); do
   case "$1" in
-    --dry-run)     export SCUTTLE_DRY_RUN=1 ;;
+    --dry-run)     DRY_RUN_FLAG=1 ;;
     --no-poweroff) NO_POWEROFF=1 ;;
     --profile)     PROFILE_OVERRIDE="${2:-}"; shift ;;
     -h|--help)     sed -n '2,12p' "$0"; exit 0 ;;
@@ -32,7 +33,21 @@ while (( $# > 0 )); do
   shift
 done
 
-load_env "$ENV_FILE"
+# .env が読めなくても止まらない。agent の起動後にファイルが消えた・権限が変わった場合でも Phase 2 に到達させる。
+# 読めなければ既定値 (実走、profile=generic) で続け、Phase 1 を飛ばして電源断だけ行う。
+# 読む間だけ set -u を外すのは、.env 内の未定義変数の展開で fire.sh ごと終了させないため。
+if [[ -r "$ENV_FILE" ]]; then
+  set +u
+  load_env "$ENV_FILE"
+  set -u
+else
+  log "env file not readable: $ENV_FILE — continuing with defaults"
+fi
+# --dry-run は .env より優先する。.env を読む前に設定すると .env の SCUTTLE_DRY_RUN="0" で上書きされる。
+# agent からの発動は引数なしで起動されるので、この分岐は本番の発動経路に影響しない。
+# dry-run になるのは --dry-run か値がちょうど "1" のときだけで、未設定や typo は実走として扱う
+# (「設定ミスで落ちない」側には倒さない)。
+if (( DRY_RUN_FLAG )); then SCUTTLE_DRY_RUN=1; fi
 export SCUTTLE_DRY_RUN="${SCUTTLE_DRY_RUN:-0}"
 PROFILE="${PROFILE_OVERRIDE:-${SCUTTLE_PROFILE:-generic}}"
 PROFILE_FILE="$SCUTTLE_DIR/profiles/$PROFILE.sh"
