@@ -19,7 +19,7 @@ DNS TXT レコードをトリガーに、参加ノードが自律的に LUKS / V
 - `curl` `jq` (全ノード)
 - ノードスクリプトが要求するもの (各 `profiles/<名前>.sh` のヘッダに記載)。例: `local-media-server` は `cryptsetup` `dmsetup` `psmisc` (`fuser`) `docker`、`vps-hashicorp-vault` は `docker`
 - 時計が NTP 同期されていること (`timedatectl` で `System clock synchronized: yes`)。発動時刻と起動時刻の比較に使う
-- `kernel.sysrq` が sync / remount-ro / poweroff を許可していること (`sysctl kernel.sysrq` が `1` か、`176` のようにビット 16+32+128 を含む値)。Ubuntu の既定値 176 はそのまま使える
+- `kernel.sysrq` が sync / remount-ro / poweroff を許可していること (`cat /proc/sys/kernel/sysrq` が `1` か、`176` のようにビット 16+32+128 を含む値)。Ubuntu の既定値 176 はそのまま使える
 - swap を無効化するか暗号化しておくこと。未暗号化 swap には鍵素材が残りうる (scuttle の範囲外だが前提)
 
 ### Cloudflare
@@ -116,8 +116,10 @@ sudo /usr/local/lib/scuttle/agent.sh --once
 ```
 
 ```bash
-journalctl -u scuttle-agent -f
+sudo journalctl -u scuttle-agent -f
 ```
+
+導入後の確認とテストの手順は §5 を参照。
 
 ---
 
@@ -158,51 +160,125 @@ Shortcuts アプリで 2 つ作る。どちらも Cloudflare API を直接呼ぶ
 
 ---
 
-## 5. テスト
+## 5. 実機テスト
 
-### 5.1 dry-run で判定と手順を確認 (破壊なし)
+§3.2 の動作確認が済んだノードで、影響の小さい順に確認する。§5.1〜5.2 は何も止めない。§5.3 はノード単位の計画メンテ、§5.4 は全台の計画停止として行う。scuttle 自体を変更したときの開発用テスト (Lima VM での e2e) は [tests/README.md](tests/README.md) を参照。
 
-`.env` の `SCUTTLE_DRY_RUN="1"` のまま導入し、iPhone から KILL を押す。
+共通の注意:
 
-```
-journalctl -u scuttle-agent -f
-# → scuttle: [dry-run] would fire now (src=api decision=fire value=KILL:2026-...); continuing to monitor
-```
+- **フラグの TXT レコードは全ノードで共有している。** KILL を押す前 (§5.1) に、同じレコードを見ている全ノードが `SCUTTLE_DRY_RUN="1"` であることを確認する。1 台でも `"0"` (§5.3 以降) なら、そのノードは本当に落ちる
+- scuttle のログはシステムの journal に入るので、読むには `sudo` が要る (付けないと何も表示されない)。毎回付けたくなければ `sudo usermod -aG systemd-journal <ユーザー>` して再ログインする
 
-OK を押して `decision=ok` に戻ることも確認する。Phase 1 の内容は fire の dry-run で確認できる:
+### 5.1 dry-run で発動の流れを確認 (破壊なし)
+
+Phase 1 / Phase 2 で何を実行するかを表示させる:
 
 ```bash
 sudo /usr/local/lib/scuttle/fire.sh --dry-run
-# → scuttle: [dry-run] timeout 3 docker kill silo immich-server
-#   scuttle: [dry-run] timeout 1 fuser -km /mnt/media
-#   ...
 ```
 
-### 5.2 VM での e2e (`tests/`)
+`vps-hashicorp-vault` の例:
 
-破壊的な経路 (LUKS の close、Vault の seal、実際の電源断、再起動後の古い KILL 無視) は、Mac 上の Lima VM に使い捨ての環境を作って通す。フラグは本番ゾーンに追加した**テスト専用の TXT レコード**を使い、本物の API / DoH 経路をそのまま検証する。
+```
+scuttle: fire: profile=vps-hashicorp-vault dry_run=1 no_poweroff=0 phase1_timeout=10s
+scuttle: [dry-run] curl -sS --fail --max-time 5 -X PUT -K - http://<NetBird IP>:8200/v1/sys/seal
+scuttle: vault sealed via API
+scuttle: phase1 completed
+scuttle: [dry-run] phase2 skipped: would sync, sysrq s/u, then 'systemctl poweroff -ff' (fallbacks: poweroff -f, sysrq o, sysrq b)
+```
+
+dry-run の Phase 1 はコマンドを表示するだけで、Vault も docker も呼ばない。`vault sealed via API` と出ても seal はされていない。接続先や秘密が正しいかは §5.2 で確かめる。
+
+次に、iPhone から発動の流れを通す。別ターミナルでログを流しておく:
 
 ```bash
-brew install lima
-cp tests/.env.example tests/.env && $EDITOR tests/.env   # テスト用レコードの ID/名前、Read トークン、Edit トークン
-./tests/e2e.sh all
+sudo journalctl -u scuttle-agent -f
 ```
 
-| ステージ | 内容 |
-|---|---|
-| `vm` `setup` | Ubuntu 24.04 VM を作成し、loop デバイス上の LUKS ボリューム (利用者プロセス付き) と Vault dev コンテナを用意 |
-| `deploy` | リポジトリを VM にコピーし、テスト用 `.env` と `tests/profile.sh` (VM 用ノードスクリプト) で `install.sh` |
-| `stage-a` | `fire.sh --no-poweroff` を 2 回実走。通常経路 (`cryptsetup close` 成功) と、ブロックデバイスを握らせた強制経路 (`dmsetup remove --force` が crypt テーブルを error target に差し替える) |
-| `stage-c` | `/etc/hosts` で `api.cloudflare.com` を潰して DoH 経路、`cloudflare-dns.com` も潰して fail-open |
-| `stage-b` | agent 稼働中に `flag.sh kill` → VM が数秒で電源断 → 再起動 → 前回ブートの journal で全工程を確認 → `decision=stale` で落ちない → `flag.sh ok` |
+1. iPhone で **Scuttle KILL** を押す。ポーリング間隔 (既定 5 秒) 以内に次が出る
+   ```
+   scuttle: [dry-run] would fire now (src=api decision=fire value=KILL:2026-...); continuing to monitor
+   ```
+2. iPhone で **Scuttle OK** を押し、`src=api decision=ok value=OK` に戻ることを確認する。KILL のまま放置しない
 
-- ステージは個別にも実行できる (`./tests/e2e.sh stage-a` 等)。`./tests/e2e.sh destroy` で VM を消す
-- テスト用 Edit トークンは本番ゾーンにスコープされる (Cloudflare はレコード単位のスコープを持たない) ため、Client IP 制限と短い TTL を設定し、Mac 側 (`tests/.env`) にだけ置く。VM には Read トークンしか渡らない
-- Lima (vz) はゲストが自分で電源を切っても `limactl list` を `Running` のまま保持する。`e2e.sh` はホストエージェントのログで停止を検知し、`limactl stop -f` してから起動し直す
+### 5.2 ノード固有の確認 (破壊なし)
 
-### 5.3 本番で電源断まで通す
+dry-run は接続先や秘密を検証しないので、ノードスクリプトの値 (`profiles/<名前>.sh` の先頭) が実環境と合っているかを読み取りだけで確かめる。
 
-VM での e2e が通ったあと、計画停止として実施し、復旧手順 (§6) をそのまま検証する。全ノードの `.env` で `SCUTTLE_DRY_RUN="0"` にして `sudo ./install.sh` し直してから、iPhone で KILL を押す。
+#### vps-hashicorp-vault
+
+```bash
+sudo docker ps --format '{{.Names}}' | grep -x <VAULT_CONTAINER>
+# → コンテナ名が出る (docker stop フォールバックの対象)
+
+curl -sS --max-time 5 <VAULT_ADDR>/v1/sys/seal-status | jq '{initialized, sealed}'
+# → "sealed": false (VAULT_ADDR に届き、unseal 済み)
+```
+
+seal トークンの有効性は、**Vault の管理者側**で確認する。seal-only トークンは `-no-default-policy` で発行するので、自分自身の情報 (`lookup-self` 等) を読めず、ノード側からは確かめられない。
+
+```bash
+vault token lookup -accessor <seal トークンの accessor>
+# → display_name token-scuttle / policies [seal-only] / expire_time が十分先
+```
+
+accessor が分からなければ、`vault list auth/token/accessors` の各 accessor を `vault token lookup -accessor` で調べ、`display_name` が `token-scuttle` のものを探す。一覧に無ければ、トークンは失効している。
+
+TTL を指定せずに発行したトークンは、既定の 768h (32 日) で失効する。失効すると発動時に seal API が 403 で失敗し、`docker stop` にフォールバックする (鍵は消えるが、正規の seal ではない)。長期間使うなら、`token/` の最大 TTL を引き上げてから (`vault write sys/auth/token/tune max_lease_ttl=87600h`、またはサーバー設定の `max_lease_ttl`)、`-ttl=87600h` などを付けて発行し、`expire_time` を控えておく。
+
+#### local-media-server
+
+LUKS の mapper とマウント先は `install.sh` の `profile_check` が確認する (無ければ警告が出る)。コンテナ名だけはここで確かめる:
+
+```bash
+docker ps --format '{{.Names}}'
+# → KILL_CONTAINERS のコンテナが全て含まれる
+```
+
+### 5.3 Phase 1 だけを実走する (ノード単位の計画メンテ)
+
+`fire.sh --no-poweroff` は Phase 1 (ノードスクリプトの `phase1`) を実際に実行し、電源断 (Phase 2) は行わない。§5.2 で確かめきれない「本当に seal / close できるか」を、ノード 1 台ずつ確認できる。
+
+`fire.sh` は `/etc/scuttle.env` の `SCUTTLE_DRY_RUN` に従うので、この時点で `.env` を `"0"` に切り替えて導入し直す。
+
+**ここから先、このノードは KILL で本当に電源が落ちる。** 他のノードで §5.1 の KILL を押すと、このノードも落ちる。§5.1 は全ノードで先に済ませておく。
+
+```bash
+$EDITOR .env          # SCUTTLE_DRY_RUN="0"
+sudo ./install.sh
+# → installed: profile=<名前> dry_run=0
+```
+
+Phase 1 を実行する。**`--no-poweroff` を付け忘れると、その場で電源が落ちる。**
+
+```bash
+sudo /usr/local/lib/scuttle/fire.sh --no-poweroff
+# → fire: profile=<名前> dry_run=0 no_poweroff=1 ...
+#   [run] ...
+#   phase1 completed
+#   phase2 skipped (--no-poweroff)
+```
+
+| ノード | 成功の確認 | 停止するもの | 復旧 |
+|---|---|---|---|
+| vps-hashicorp-vault | ログに `vault sealed via API` (`seal API failed` ならトークンを §5.2 で確認) | Vault (KMS)。unseal までの間、KES と S3 の暗号化が止まる | `vault operator unseal` を閾値回数 |
+| local-media-server | ログの `cryptsetup close` の後に `dmsetup remove --force` が続かない (続いた場合は利用者が残っていて、強制経路で閉じた) | `KILL_CONTAINERS` と LUKS ボリューム | 再起動して §6 の 3 と 5 (LUKS のパスフレーズ入力、KMS 依存サービスの起動) |
+
+Vault の `docker stop` フォールバックも試すなら、`.env` の `SCUTTLE_VAULT_SEAL_TOKEN` を一時的に無効な値にして `sudo ./install.sh` してから実行する。seal API が失敗してコンテナが止まるので、`docker start <VAULT_CONTAINER>` してから unseal する。終わったら `.env` を正しいトークンに戻して `sudo ./install.sh` する。戻し忘れると、本番の発動で seal できない。
+
+### 5.4 本番で電源断まで通す (全台の計画停止)
+
+§5.1〜5.3 を全ノードで済ませてから、計画停止として実施し、復旧手順 (§6) もあわせて検証する。
+
+1. iPhone で **Scuttle KILL** を押す
+2. 全ノードの電源が落ちたことを確認する (VPS はプロバイダのコンソールで)
+3. §6 の手順で復旧する
+4. 各ノードで、前回ブートの発動ログを確認する
+   ```bash
+   sudo journalctl -u scuttle-fire -b -1 --no-pager
+   # → fire: profile=... dry_run=0 → phase1 の各ステップ → phase1 completed → phase2: powering off
+   ```
+   前回ブートのログ (`-b -1`) は journal が永続化されている (`/var/log/journal` がある) 場合だけ残る。電源断の直前の数行は書き込まれずに失われることがある
 
 ---
 
@@ -213,7 +289,7 @@ VM での e2e が通ったあと、計画停止として実施し、復旧手順
 3. メディアサーバー: ブート時に LUKS のパスフレーズを入力する
 4. Vault VPS: `vault operator unseal` を閾値回数実行する
 5. メディアサーバー: KMS に依存するサービス (S3 ストレージ、写真管理アプリ) を起動する
-6. 各ノードで `journalctl -u scuttle-agent` に `decision=ok` が出ていることを確認する
+6. 各ノードで `sudo journalctl -u scuttle-agent -b` に `decision=ok` が出ていることを確認する
 
 手順 1 を忘れても、起動直後のノードが古い `KILL` で再度落ちることはない (発動時刻が起動時刻より前なら無視する)。ただし次の発動を確実にするため、必ず `OK` に戻す。
 
@@ -221,7 +297,7 @@ VM での e2e が通ったあと、計画停止として実施し、復旧手順
 
 ## 7. 運用
 
-- **ログ**: `journalctl -u scuttle-agent`。平常時は状態が変わったときだけ出る
+- **ログ**: `sudo journalctl -u scuttle-agent`。平常時は状態が変わったときだけ出る
 - **更新**: `git pull && sudo ./install.sh`
 - **dry-run への切替**: `.env` の `SCUTTLE_DRY_RUN` を変えて `sudo ./install.sh`
 - **トークンのローテーション**: Cloudflare で Roll した新しい値を `.env` と Shortcut に反映
@@ -235,4 +311,6 @@ VM での e2e が通ったあと、計画停止として実施し、復旧手順
 | `src=doh` になっている | API 側だけ失敗している。トークンや Zone/Record ID を確認 |
 | DoH も失敗し `AD=false` と出る | ゾーンの DNSSEC が有効になっていない。有効化するか `SCUTTLE_DOH_REQUIRE_AD=0` |
 | KILL を押したのに `decision=stale` | ノードの時計がずれている (`timedatectl`)、または Shortcut の時刻フォーマットが ISO 8601 になっていない |
-| 発動したが LUKS が閉じなかった | `journalctl -u scuttle-fire`。電源断で鍵は消えているので保護としては成立している |
+| 発動したが LUKS が閉じなかった | `sudo journalctl -u scuttle-fire -b -1`。電源断で鍵は消えているので保護としては成立している |
+| Vault が seal されず `seal API failed — stopping container` と出た | seal トークンが失効している可能性が高い (§5.2)。鍵は `docker stop` と電源断で消えているので保護としては成立している |
+| `install.sh` が `kernel.sysrq=0 does not allow ...` と警告した | `cat /proc/sys/kernel/sysrq` で実際の値を確認する (`sysctl` が見つからないときも `0` と判定されるため)。`0` なら `/etc/sysctl.d/` に `kernel.sysrq = 176` を置いて反映する。電源断自体は `systemctl poweroff -ff` で行うので致命ではないが、sync / remount-ro と SysRq のフォールバックが効かなくなる |

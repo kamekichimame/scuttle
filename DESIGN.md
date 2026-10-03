@@ -153,6 +153,7 @@ Shortcuts の「URL の内容を取得」で Cloudflare API を直接呼ぶ。�
 
 ```
 1. /etc/scuttle.env を読む
+   読めない場合も止まらず、既定値（実走、profile=generic）で続ける
 2. profiles/${SCUTTLE_PROFILE}.sh を source する（phase1 関数が定義される）
    ファイルが無い場合も Phase 2 には必ず到達させる（phase1 を空関数にする）
 3. Phase 1: phase1 を 10 秒のタイムアウト付きで実行
@@ -403,7 +404,8 @@ scuttle/
   scuttle-agent.service     systemd unit
   install.sh                /usr/local/lib/scuttle/ へ配置、.env → /etc/scuttle.env、unit 有効化（冪等）
   .env.example              全変数の用途と取得方法
-  README.md                 手作業手順（レコード作成、トークン発行、Shortcut、復旧、テスト）
+  README.md                 手作業手順（レコード作成、トークン発行、Shortcut、実機テスト、復旧）
+  tests/                    開発用 e2e（Lima VM）。手順は tests/README.md
   DESIGN.md                 本書
 ```
 
