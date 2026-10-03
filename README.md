@@ -313,4 +313,4 @@ Vault の `docker stop` フォールバックも試すなら、`.env` の `SCUTT
 | KILL を押したのに `decision=stale` | ノードの時計がずれている (`timedatectl`)、または Shortcut の時刻フォーマットが ISO 8601 になっていない |
 | 発動したが LUKS が閉じなかった | `sudo journalctl -u scuttle-fire -b -1`。電源断で鍵は消えているので保護としては成立している |
 | Vault が seal されず `seal API failed — stopping container` と出た | seal トークンが失効している可能性が高い (§5.2)。鍵は `docker stop` と電源断で消えているので保護としては成立している |
-| `install.sh` が `kernel.sysrq=0 does not allow ...` と警告した | `cat /proc/sys/kernel/sysrq` で実際の値を確認する (`sysctl` が見つからないときも `0` と判定されるため)。`0` なら `/etc/sysctl.d/` に `kernel.sysrq = 176` を置いて反映する。電源断自体は `systemctl poweroff -ff` で行うので致命ではないが、sync / remount-ro と SysRq のフォールバックが効かなくなる |
+| `install.sh` が `kernel.sysrq=<値> does not allow ...` と警告した | `/etc/sysctl.d/` に `kernel.sysrq = 176` を置いて反映する。電源断自体は `systemctl poweroff -ff` で行うので致命ではないが、sync / remount-ro と SysRq のフォールバックが効かなくなる |

@@ -49,8 +49,11 @@ fi
 
 # kernel.sysrq が s/u/o を許可していないと Phase 2 の前段が効かない。
 # 電源断自体は systemctl poweroff -ff で行うので致命ではないが、知らせておく。
-sysrq_val="$(sysctl -n kernel.sysrq 2>/dev/null || echo 0)"
-if [[ "$sysrq_val" != 1 ]] && (( (sysrq_val & 176) != 176 )); then
+# sysctl は使わない。procps が無い環境では見つからず、値を 0 と取り違えるため。
+# 数値でない値を算術式に渡すと set -u でインストールごと止まるので、先に確かめる。
+if ! sysrq_val="$(cat /proc/sys/kernel/sysrq 2>/dev/null)" || [[ ! "$sysrq_val" =~ ^[0-9]+$ ]]; then
+  log "warning: cannot read /proc/sys/kernel/sysrq — check it manually (need 1 or bits 16+32+128, e.g. 176)"
+elif [[ "$sysrq_val" != 1 ]] && (( (sysrq_val & 176) != 176 )); then
   log "warning: kernel.sysrq=$sysrq_val does not allow sync/remount-ro/poweroff (need 1 or bits 16+32+128, e.g. 176)"
 fi
 
@@ -75,5 +78,5 @@ systemctl enable "$UNIT" >/dev/null
 systemctl restart "$UNIT"
 
 log "installed: profile=$SCUTTLE_PROFILE dry_run=${SCUTTLE_DRY_RUN:-0}"
-log "check:     journalctl -u $UNIT -f"
-log "one-shot:  $DEST/agent.sh --once"
+log "check:     sudo journalctl -u $UNIT -f"
+log "one-shot:  sudo $DEST/agent.sh --once"
