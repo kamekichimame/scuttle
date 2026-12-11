@@ -1,0 +1,22 @@
+[Unit]
+Description=scuttle agent (DNS-flag kill switch)
+Documentation=file:///usr/share/doc/scuttle/README.md
+# The flag is read over the network.
+After=network-online.target
+Wants=network-online.target
+# Installing the package before writing a configuration must not start a restart loop.
+ConditionPathExists=/etc/scuttle/config.toml
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/scuttle agent
+# The agent exits 0 after launching scuttle fire, so it is not restarted and does
+# not fire twice for the same KILL. Configuration errors (exit 1) are retried.
+Restart=on-failure
+RestartSec=5
+# No sandboxing that changes the mount namespace or file system access: when
+# systemd-run fails, the agent execs scuttle fire and the hooks run inside this
+# unit, where they must see the host's mounts, devices and secret files.
+
+[Install]
+WantedBy=multi-user.target

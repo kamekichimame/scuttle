@@ -1,0 +1,53 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        # The oldest supported version (tomllib) and a current one.
+        python: ["3.11", "3.13"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -W error::ResourceWarning -m unittest discover -s tests/unit -v
+
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build
+        run: packaging/build-deb.sh "0.0.0~git$(git rev-parse --short HEAD)" dist
+      - name: Install, smoke test and remove
+        run: |
+          set -x
+          sudo apt-get install -y ./dist/scuttle_*_all.deb
+          scuttle --version
+          test ! -e /etc/scuttle/config.toml
+          systemctl is-enabled scuttle-agent.service
+          # Without a configuration the agent must not be running. (A bare "! cmd"
+          # would not fail the step: errexit ignores negated commands.)
+          if systemctl is-active --quiet scuttle-agent.service; then echo "agent started without a configuration"; exit 1; fi
+          # The fire path through the installed entry point. --no-poweroff guards
+          # the runner in case --dry-run ever stops working.
+          sudo scuttle fire --dry-run --no-poweroff --config /usr/share/doc/scuttle/examples/config.toml
+          sudo apt-get remove -y scuttle
+          test ! -e /usr/lib/scuttle
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: deb
+          path: dist/*.deb

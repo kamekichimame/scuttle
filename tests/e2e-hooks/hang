@@ -1,0 +1,9 @@
+#!/bin/sh
+# e2e test hook: hangs in fire (with a child process) so that the time limit
+# and process group termination are exercised. check returns at once.
+set -u
+case "${1:-}" in
+  check) exit 0 ;;
+  fire)  sleep 300 & sleep 300 ;;
+  *)     exit 0 ;;
+esac

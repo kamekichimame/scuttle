@@ -1,28 +1,28 @@
 #!/bin/bash
-# tests/flag.sh — テスト用 TXT レコードを切り替える (Mac 側で実行)。
+# tests/flag.sh — set or read the test TXT record (run on the development machine).
 #
-#   flag.sh kill    "KILL:<現在時刻>" を書く (iPhone Shortcut の KILL と同じ)
-#   flag.sh ok      "OK" を書く
-#   flag.sh show    現在の値を読む (Read トークン)
+#   flag.sh kill    write "KILL:<now>" (what the trigger does)
+#   flag.sh ok      write "OK"
+#   flag.sh show    read the current value (read token)
 #
-# Edit トークンは tests/.env の SCUTTLE_TEST_CF_EDIT_TOKEN。VM には渡さない。
+# The edit token is SCUTTLE_TEST_CF_EDIT_TOKEN in tests/.env and never goes to the VM.
 
 set -euo pipefail
-cd "$(dirname "${BASH_SOURCE[0]}")"
-set -a; source ./.env; set +a
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+set -a; source "${SCUTTLE_E2E_ENV:-$HERE/.env}"; set +a
 
 url="https://api.cloudflare.com/client/v4/zones/${SCUTTLE_CF_ZONE_ID}/dns_records/${SCUTTLE_CF_RECORD_ID}"
 
 write() {
-  [[ -n "${SCUTTLE_TEST_CF_EDIT_TOKEN:-}" ]] || { echo "SCUTTLE_TEST_CF_EDIT_TOKEN is not set in tests/.env" >&2; exit 1; }
-  # トークンは argv に載せず curl の設定として stdin から渡す
+  [[ -n "${SCUTTLE_TEST_CF_EDIT_TOKEN:-}" ]] || { echo "SCUTTLE_TEST_CF_EDIT_TOKEN is not set" >&2; exit 1; }
+  # Tokens go to curl as configuration on stdin, not as arguments.
   printf 'header = "Authorization: Bearer %s"\nheader = "Content-Type: application/json"\n' "$SCUTTLE_TEST_CF_EDIT_TOKEN" \
     | curl -sS --fail --max-time 10 -K - -X PATCH "$url" --data "$(jq -cn --arg c "$1" '{content: $c}')" \
     | jq -r '"\(.result.name) = \(.result.content)"'
 }
 
 case "${1:-}" in
-  kill) write "KILL:$(date -Iseconds)" ;;
+  kill) write "KILL:$(date -u +%Y-%m-%dT%H:%M:%SZ)" ;;
   ok)   write "OK" ;;
   show) printf 'header = "Authorization: Bearer %s"\n' "$SCUTTLE_CF_READ_TOKEN" \
           | curl -sS --fail --max-time 10 -K - "$url" | jq -r '"\(.result.name) = \(.result.content)"' ;;
