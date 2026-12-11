@@ -1,0 +1,16 @@
+#!/bin/sh
+# e2e test hook: appends "<hook name> <mode> <epoch>" to a log that survives
+# power-off, and the names of the environment variables it received.
+set -u
+log=/var/lib/scuttle-e2e/hooks.log
+mode=""
+for arg in "$@"; do mode="$arg"; done   # the mode is the last argument
+case "$mode" in
+  check|fire)
+    mkdir -p "${log%/*}"
+    echo "${SCUTTLE_HOOK_NAME:-?} $mode $(date +%s)" >> "$log"
+    env | cut -d= -f1 | sort | tr '\n' ' ' > "${log%/*}/env-$mode"
+    echo "recorded $mode (E2E_VALUE=${E2E_VALUE:-unset})"
+    sync ;;
+  *) exit 0 ;;
+esac
