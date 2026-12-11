@@ -134,7 +134,8 @@ do_stage_a() {
   check "power-off skipped" "power-off skipped (--no-poweroff)" "$out"
   if (( elapsed < 15 )); then ok "fire finished in ${elapsed}s"; else ng "fire took ${elapsed}s"; fi
   check "record hook called with fire" "record fire" "$(vmroot "cat $HOOK_LOG" 2>&1)"
-  if vmroot "pgrep -f 'sleep 300'" >/dev/null; then ng "hang hook's child survived"; else ok "hang hook's children killed"; fi
+  # Anchored: an unanchored pattern also matches the sudo / bash -c running pgrep.
+  if vmroot "pgrep -f '^sleep 300\$'" >/dev/null; then ng "hang hook's child survived"; else ok "hang hook's children killed"; fi
 
   hdr "stage-a: hooks get a minimal environment"
   env_names="$(vmroot "cat /var/lib/scuttle-e2e/env-fire" 2>&1)"
