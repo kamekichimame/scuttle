@@ -402,7 +402,7 @@ scuttle is written in Python, using only the standard library, and is distribute
 |---|---|
 | `/usr/bin/scuttle` | Entry point. Runs Python in isolated mode (`-I`) so that environment variables and the working directory cannot inject modules |
 | `/usr/lib/scuttle/scuttle/` | The Python package |
-| `/lib/systemd/system/scuttle-agent.service` | Agent unit |
+| `/usr/lib/systemd/system/scuttle-agent.service` | Agent unit |
 | `/etc/scuttle/config.toml` | Configuration, written by the operator (not shipped) |
 | `/etc/scuttle/hooks/` | Conventional location for hook files. Nothing in it runs unless listed in the configuration |
 | `/usr/share/doc/scuttle/` | README, this document, and an annotated example configuration |

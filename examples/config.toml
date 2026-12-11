@@ -1,0 +1,69 @@
+# scuttle configuration: /etc/scuttle/config.toml
+#
+# Install with:  sudo install -m 0600 -o root -g root config.toml /etc/scuttle/config.toml
+# Verify with:   sudo scuttle check
+#
+# The file decides which programs run as root, so it must be owned by root and
+# must not be readable or writable by other users. Relative paths are resolved
+# against the directory that contains this file.
+
+# Configuration format version.
+version = 1
+
+# Log "would fire" instead of firing. Start with true, trigger once, read the
+# log, then set false (see the README).
+dry_run = true
+
+# Seconds between flag reads. Shorter detects faster but uses more of the
+# Cloudflare API rate limit (1200 requests per 5 minutes per user).
+#poll_interval_sec = 5
+
+# Timeout of each HTTP request, in seconds. One poll takes at most twice this.
+#http_timeout_sec = 3
+
+
+[flag]
+# FQDN of the flag's TXT record. Use a random, unguessable label: anyone who
+# knows the name can read the record through public DNS.
+record_name = "k7x2q9.example.com"
+
+
+# Cloudflare API: the fastest path. Leave this table out to use DoH only.
+[flag.cloudflare]
+# Shown on the zone's overview page in the Cloudflare dashboard.
+zone_id = "0123456789abcdef0123456789abcdef"
+# See the README for how to look it up with the read token.
+record_id = "0123456789abcdef0123456789abcdef"
+
+# An API token with "Zone / DNS / Read" on this zone only. Give it either inline
+# or as a file (not both). A file is read on every poll, so it may be rotated or
+# created after the agent starts; until it exists the agent uses DoH only.
+# Never put a token with edit permission here.
+#read_token = "..."
+read_token_file = "/etc/scuttle/cf-read-token"
+
+
+# DNS over HTTPS: the fallback path (or the only one without a read token).
+#[flag.doh]
+# A DoH endpoint that serves the JSON API (application/dns-json).
+#url = "https://cloudflare-dns.com/dns-query"
+# Accept only DNSSEC-validated answers. Enable DNSSEC on the zone, or set false.
+#require_dnssec = true
+
+
+# Hooks run in the order listed, before power-off. Each is called with "fire"
+# (or "check" by "scuttle check" and dry runs) appended to its command. A hook
+# file and every directory above it must be owned by root and not writable by
+# group or others; otherwise it is not run.
+[hooks]
+# Upper bound of the whole hooks phase, in seconds. Power-off follows when it
+# runs out, and hooks not yet started are skipped.
+total_timeout_sec = 10
+
+# [[hooks.run]]
+# name = "close-volume"
+# command = ["hooks/close-volume"]          # relative to /etc/scuttle/
+# timeout_sec = 6                           # default: total_timeout_sec
+# # Passed to this hook only. Names may not start with SCUTTLE_. Pass secrets as
+# # file paths, not values.
+# env = { VOLUME = "data", MOUNT_POINT = "/srv/data" }

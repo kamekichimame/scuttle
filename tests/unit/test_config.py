@@ -1,6 +1,6 @@
 import unittest
 
-import support  # noqa: F401  (puts src/ on sys.path)
+import support
 
 from scuttle import config
 
@@ -152,6 +152,14 @@ env = { SCUTTLE_X = "1", "BAD-NAME" = "1", N = 1 }
         with self.assertRaises(config.ConfigError) as cm:
             config.load(self.path("missing.toml"))
         self.assertIn("cannot read", cm.exception.errors[0])
+
+
+class ExampleConfigTest(unittest.TestCase):
+    def test_example_is_valid(self):
+        import os
+        path = os.path.join(support.SRC, "..", "examples", "config.toml")
+        cfg = config.load(path)
+        self.assertTrue(cfg.dry_run, "the example must start in dry-run mode")
 
 
 class FireSettingsTest(support.TempDirTestCase):

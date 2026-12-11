@@ -1,0 +1,17 @@
+#!/usr/bin/python3 -I
+"""scuttle command, as installed by the Debian package.
+
+Isolated mode (-I) keeps environment variables and the working directory from
+changing which modules are imported: this program runs as root.
+"""
+
+import sys
+
+# The package directory is owned by the package; no bytecode caches are left
+# behind for removal to miss.
+sys.dont_write_bytecode = True
+sys.path.insert(0, "/usr/lib/scuttle")
+
+from scuttle.cli import main  # noqa: E402
+
+sys.exit(main())
