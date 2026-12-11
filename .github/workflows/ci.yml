@@ -39,8 +39,9 @@ jobs:
           scuttle --version
           test ! -e /etc/scuttle/config.toml
           systemctl is-enabled scuttle-agent.service
-          # Without a configuration the agent must not be running.
-          ! systemctl is-active scuttle-agent.service
+          # Without a configuration the agent must not be running. (A bare "! cmd"
+          # would not fail the step: errexit ignores negated commands.)
+          if systemctl is-active --quiet scuttle-agent.service; then echo "agent started without a configuration"; exit 1; fi
           # The fire path through the installed entry point. --no-poweroff guards
           # the runner in case --dry-run ever stops working.
           sudo scuttle fire --dry-run --no-poweroff --config /usr/share/doc/scuttle/examples/config.toml
