@@ -28,9 +28,11 @@ def _write(path: str, value: str) -> bool:
 
 
 def _sysrq(key: str, log: Callable[[str], None]) -> None:
-    # Fails when kernel.sysrq does not allow the key; the next step follows anyway.
+    # kernel.sysrq does not apply here: it restricts only the keyboard. The write
+    # fails only on a kernel without SysRq support or without root; the next step
+    # follows anyway.
     if not _write(SYSRQ_TRIGGER, key):
-        log(f"sysrq '{key}' not accepted (check kernel.sysrq)")
+        log(f"sysrq '{key}' not accepted (no SysRq support, or not root)")
 
 
 def _reboot_syscall(log: Callable[[str], None]) -> None:

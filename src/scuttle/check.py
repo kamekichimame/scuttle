@@ -10,8 +10,8 @@ from typing import Callable
 
 from . import config, flag, hooks, secure
 
-SYSRQ_PATH = "/proc/sys/kernel/sysrq"
-SYSRQ_NEEDED = 16 | 32 | 128  # sync, remount read-only, power-off/reboot
+# kernel.sysrq restricts only the keyboard; root may always write here.
+SYSRQ_TRIGGER = "/proc/sysrq-trigger"
 
 
 class Report:
@@ -147,14 +147,8 @@ def _check_host(r: Report) -> None:
     else:
         r.warn("host: clock not known to be synchronized — the stale-KILL rule compares trigger and boot times")
 
-    try:
-        with open(SYSRQ_PATH) as f:
-            value = int(f.read().strip())
-    except (OSError, ValueError):
-        r.warn(f"host: cannot read {SYSRQ_PATH}")
+    if os.path.exists(SYSRQ_TRIGGER):
+        r.ok(f"host: {SYSRQ_TRIGGER} present (SysRq power-off steps available)")
     else:
-        if value == 1 or value & SYSRQ_NEEDED == SYSRQ_NEEDED:
-            r.ok(f"host: kernel.sysrq={value} allows sync, remount read-only and power-off")
-        else:
-            r.warn(f"host: kernel.sysrq={value} does not allow sync/remount-ro/power-off "
-                   "(need 1 or bits 16+32+128, e.g. 176); the primary power-off path still works")
+        r.warn(f"host: {SYSRQ_TRIGGER} missing — the kernel has no SysRq support; "
+               "the SysRq power-off steps are skipped, the primary path still works")
