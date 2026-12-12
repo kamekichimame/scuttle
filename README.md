@@ -77,7 +77,7 @@ curl -s -H "Authorization: Bearer <read token>" \
 
 ### 3.1 Install the package
 
-Download `scuttle_<version>_all.deb` and `SHA256SUMS` from the releases page and verify them:
+Download `scuttle_<version>_all.deb` and `SHA256SUMS` from the releases page and verify them (build provenance attestations exist only for releases made while the repository is public):
 
 ```bash
 sha256sum -c SHA256SUMS
