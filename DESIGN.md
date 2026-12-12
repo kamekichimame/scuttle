@@ -410,7 +410,8 @@ scuttle is written in Python, using only the standard library, and is distribute
 - The package MUST NOT ship `/etc/scuttle/config.toml`, so that an upgrade never changes a host's configuration.
 - The package MUST NOT write Python bytecode caches into its installation directory at run time, so that removing the package leaves no files behind.
 - Installing or upgrading the package MUST enable the agent unit and (re)start it. Without a configuration, the unit's condition keeps it from starting.
-- Releases SHOULD be published with checksums and build provenance attestations. Packages SHOULD NOT be served from an APT repository that hosts update automatically: a defective release would then reach every host at once, and a broken kill switch, or a false trigger, on all hosts is the failure that matters most.
+- Releases SHOULD be published with checksums and build provenance attestations.
+- Development builds MAY be published as a single prerelease that each build replaces. Their version MUST sort after the last release and before the next one (`<last release>+dev<commit time>.g<commit>`), so that a host can move between releases and development builds with normal upgrades. Packages SHOULD NOT be served from an APT repository that hosts update automatically: a defective release would then reach every host at once, and a broken kill switch, or a false trigger, on all hosts is the failure that matters most.
 - The package depends on `python3 (>= 3.11)`, `systemd`, and `ca-certificates`. Hooks bring their own dependencies.
 
 ### Source tree
