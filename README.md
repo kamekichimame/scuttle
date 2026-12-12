@@ -10,17 +10,17 @@ Flip one TXT record in Cloudflare DNS, from a phone shortcut anywhere, and every
 flowchart LR
     phone["Phone shortcut<br/>KILL / OK"]
     subgraph cf["Cloudflare DNS"]
-        txt[("TXT record<br/>OK or KILL:&lt;time&gt;")]
+        txt[("TXT record<br/>OK or KILL:#lt;time#gt;")]
     end
     subgraph hosts["Your hosts, each on its own"]
         a["Host A<br/>scuttle agent"]
         b["Host B<br/>scuttle agent"]
         c["Host C<br/>scuttle agent"]
     end
-    phone -- "write via the<br/>Cloudflare API" --> txt
-    a -- "read every few seconds<br/>(outbound HTTPS)" --> txt
-    b --> txt
-    c --> txt
+    phone -- "writes via the<br/>Cloudflare API" --> txt
+    txt -- "each host reads it every few seconds<br/>(outbound HTTPS)" --> a
+    txt --> b
+    txt --> c
 ```
 
 1. You press **KILL**. The shortcut writes `KILL:<current time>` to the record through the Cloudflare API.

@@ -56,7 +56,7 @@ flowchart TB
     end
 
     subgraph cf["Cloudflare (managed, no own server)"]
-        txt[("DNS TXT record<br/>OK | KILL:&lt;time&gt;")]
+        txt[("DNS TXT record<br/>OK | KILL:#lt;time#gt;")]
         api["Cloudflare API"]
         doh["DoH resolver"]
         api --- txt
