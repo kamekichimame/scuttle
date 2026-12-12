@@ -360,3 +360,9 @@ End-to-end tests run in a disposable virtual machine and power it off for real: 
 Releases are built by CI from version tags: `v1.2.3` is a release, `v1.2.3-rc1` a prerelease (Debian version `1.2.3~rc1`).
 
 Every push to `develop` replaces the `dev` prerelease with a build of that commit, versioned `<last release>+dev<commit time>.g<commit>`. It upgrades cleanly to the next release. It is for testing only: do not run it on hosts you rely on.
+
+---
+
+## License
+
+scuttle is licensed under the [Apache License 2.0](LICENSE).
