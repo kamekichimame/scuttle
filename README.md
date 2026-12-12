@@ -1,14 +1,77 @@
 # scuttle
 
-A distributed kill switch for Linux hosts. Each host watches a DNS TXT record; when it says `KILL`, the host runs the hooks you configured (close encrypted volumes, seal a secrets manager, ...) and powers itself off, so that the encryption keys held in RAM are gone before a running machine can be seized.
+**A kill switch for your Linux hosts, triggered by a Cloudflare DNS record.**
 
-- One action from a phone triggers every host, over the mobile network, without a VPN
-- No server of your own: the flag is a Cloudflare DNS record
-- Hosts only make outbound HTTPS requests; no listening ports
-- When the flag cannot be read, nothing happens (fail-open)
-- Once firing starts, power-off is always reached, whatever the hooks do
+Flip one TXT record in Cloudflare DNS, from a phone shortcut anywhere, and every host that watches it runs your hooks (close encrypted volumes, seal a secrets manager, ...) and powers itself off within seconds. The encryption keys held in RAM are gone before a running machine can be seized.
 
-The design and the reasons behind it are in [DESIGN.md](DESIGN.md). This README is the operator's manual.
+## How it works
+
+```mermaid
+flowchart LR
+    phone["Phone shortcut<br/>KILL / OK"]
+    subgraph cf["Cloudflare DNS"]
+        txt[("TXT record<br/>OK or KILL:&lt;time&gt;")]
+    end
+    subgraph hosts["Your hosts, each on its own"]
+        a["Host A<br/>scuttle agent"]
+        b["Host B<br/>scuttle agent"]
+        c["Host C<br/>scuttle agent"]
+    end
+    phone -- "write via the<br/>Cloudflare API" --> txt
+    a -- "read every few seconds<br/>(outbound HTTPS)" --> txt
+    b --> txt
+    c --> txt
+```
+
+1. You press **KILL**. The shortcut writes `KILL:<current time>` to the record through the Cloudflare API.
+2. Every host reads the record every few seconds over outbound HTTPS. Hosts never talk to each other and open no ports.
+3. A host that sees a `KILL` newer than its own boot runs its hooks, one at a time, each with a time limit.
+4. Then it powers off, whatever the hooks did.
+
+What each host does with the value it reads:
+
+```mermaid
+flowchart TD
+    read["Read the record<br/>(Cloudflare API, else DoH)"] --> value{"Value?"}
+    value -- "cannot read: fail-open" --> idle["Do nothing,<br/>read again later"]
+    value -- "OK" --> idle
+    value -- "KILL from before this boot<br/>(stale, e.g. after a restart)" --> idle
+    idle --> read
+    value -- "KILL from after this boot" --> hooks["Run the hooks<br/>in order, time-limited"]
+    hooks --> off["Power off"]
+```
+
+- **Fail-open**: if the record cannot be read (network or provider outage), nothing happens. An outage never powers hosts off.
+- **Power-off is always reached** once firing starts, even if a hook fails, hangs, or the configuration is broken.
+- **A stale `KILL` is ignored**, so a host you power on again does not fall straight back down, even if you forgot to set the record back to `OK`.
+
+## Why Cloudflare DNS
+
+The flag is an ordinary TXT record in a zone hosted on Cloudflare. That is what lets scuttle work without any server of your own:
+
+```mermaid
+flowchart LR
+    host["scuttle agent"]
+    subgraph cf["Cloudflare"]
+        api["Cloudflare API"]
+        doh["DNS over HTTPS<br/>resolver"]
+        txt[("TXT record")]
+    end
+    host -- "1: API with a read token<br/>(immediate)" --> api --> txt
+    host -. "2: DoH fallback, DNSSEC-validated<br/>(cached up to the TTL)" .-> doh -.-> txt
+```
+
+| | |
+|---|---|
+| **No server to run, seize or lose** | Cloudflare holds the flag. There is no coordinator, so there is nothing of yours on the trigger path that can be down or taken |
+| **Trigger from anywhere** | Firing is one HTTPS request to the Cloudflare API. A phone shortcut sends it over mobile data, without a VPN |
+| **Two independent read paths** | Hosts read through the API (instant) and fall back to DNS over HTTPS with DNSSEC validation if the API or the token fails |
+| **Least privilege** | Only the phone holds the token that can write. Hosts hold a read-only token, or none at all with DoH only |
+| **The free plan is enough** | A 1-minute TTL, DNSSEC and API tokens are all available on Cloudflare's free plan |
+
+At the default 5-second interval, each host makes 60 API requests per 5 minutes. Cloudflare allows 1200 per user in that window, so one account serves about 20 hosts; raise `poll_interval_sec` for more.
+
+The design and the reasons behind it are in [DESIGN.md](DESIGN.md). The rest of this README is the operator's manual.
 
 ---
 
