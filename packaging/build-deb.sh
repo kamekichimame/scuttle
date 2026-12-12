@@ -32,7 +32,7 @@ sed "s/^__version__ = .*/__version__ = \"$version\"/" "$repo/src/scuttle/__init_
   > "$root/usr/lib/scuttle/scuttle/__init__.py"
 install -m 0755 "$repo/packaging/scuttle" "$root/usr/bin/scuttle"
 install -m 0644 "$repo/packaging/scuttle-agent.service" "$root/usr/lib/systemd/system/"
-install -m 0644 "$repo/README.md" "$repo/DESIGN.md" "$root/usr/share/doc/scuttle/"
+install -m 0644 "$repo/README.md" "$repo/DESIGN.md" "$repo/packaging/debian/copyright" "$root/usr/share/doc/scuttle/"
 install -m 0644 "$repo/examples/config.toml" "$root/usr/share/doc/scuttle/examples/"
 
 install -m 0755 "$repo"/packaging/debian/{postinst,prerm,postrm} "$root/DEBIAN/"

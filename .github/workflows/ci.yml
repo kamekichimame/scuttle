@@ -38,6 +38,7 @@ jobs:
           sudo apt-get install -y ./dist/scuttle_*_all.deb
           scuttle --version
           test ! -e /etc/scuttle/config.toml
+          test -f /usr/share/doc/scuttle/copyright
           systemctl is-enabled scuttle-agent.service
           # Without a configuration the agent must not be running. (A bare "! cmd"
           # would not fail the step: errexit ignores negated commands.)
