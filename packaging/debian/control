@@ -1,0 +1,14 @@
+Package: scuttle
+Version: @VERSION@
+Architecture: all
+Maintainer: scuttle maintainers <26669053+kamekichimame@users.noreply.github.com>
+Installed-Size: @INSTALLED_SIZE@
+Depends: python3 (>= 3.11), systemd, ca-certificates
+Section: admin
+Priority: optional
+Homepage: https://github.com/kamekichimame/scuttle
+Description: distributed kill switch driven by a DNS TXT record
+ scuttle watches a DNS TXT record. When the record says KILL, it runs the
+ hooks listed in its configuration (for example, closing encrypted volumes)
+ and powers the host off, so that encryption keys held in RAM are gone
+ before a running host can be seized.

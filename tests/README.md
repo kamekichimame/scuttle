@@ -1,118 +1,77 @@
-# tests — 開発用 e2e テスト (Lima VM)
+# tests
 
-scuttle 自体 (agent.sh / fire.sh / lib.sh / install.sh) を変更したときに、破壊的な経路を Mac 上の使い捨て Lima VM で通すためのテスト。本番ノードでの確認手順は [README §5 実機テスト](../README.md#5-実機テスト) を参照。
+| Suite | Runs on | Command |
+|---|---|---|
+| Unit tests | anywhere with Python 3.11+ | `python3 -m unittest discover -s tests/unit` |
+| End-to-end tests | a disposable Lima VM (powered off for real) | `./tests/e2e.sh all` |
+
+To check a production host, follow [README §6](../README.md#6-testing-on-your-hosts) instead.
 
 ---
 
-## 1. 検証する範囲
+## Unit tests
 
-| 検証する | 検証しない (実機テストで確認する) |
+Standard library only. They cover configuration validation, flag parsing and decisions, the stale-KILL rule, DoH checks, token handling, hook execution (environment, time limits, process groups, trust checks), and that `scuttle fire` reaches power-off on every error path. Power-off itself is replaced by a test double.
+
+CI runs them on Python 3.11 and 3.13 and builds and installs the package (`.github/workflows/ci.yml`).
+
+---
+
+## End-to-end tests
+
+### What they cover
+
+| Covered | Not covered |
 |---|---|
-| LUKS の close (通常経路と `dmsetup --force` の強制経路) | 実際のノードスクリプト `profiles/local-media-server.sh` / `profiles/vps-hashicorp-vault.sh`。VM では両者を合成した `tests/profile.sh` を使う |
-| Vault dev コンテナの seal API | seal-only ポリシーのトークンで seal できるか。VM では dev Vault の root トークンを使う |
-| 実際の電源断と、再起動後に古い KILL を無視すること | Vault の `docker stop` フォールバック (VM では seal API が常に成功する) |
-| Cloudflare API / DoH の読取り経路と fail-open | 本番レコード・本番トークンの設定値 |
+| Building and installing the package, `scuttle check`, `scuttle status` | Site-specific hooks (they are tested where they are maintained) |
+| Hooks for real with `--no-poweroff`: order, output, time limits, killing child processes, the minimal environment, refusing an untrusted hook | Production records and tokens |
+| A missing configuration still reaching power-off | |
+| The DoH fallback, fail-open, and a missing token file | |
+| A live trigger through a test record: real power-off, reboot, and the stale `KILL` being ignored afterwards | |
 
-右の列は [README §5.2 / §5.3](../README.md#52-ノード固有の確認-破壊なし) で各ノードを確認する。
+The test hooks are in `tests/e2e-hooks/`: `record` logs each call to a file that survives power-off, and `hang` hangs in `fire`.
 
----
+### Preparation
 
-## 2. 準備
+1. Install Lima and jq: `brew install lima jq`
+2. Create a **test** TXT record in the zone, under a different name from the production record (Content `OK`, TTL 1 min, DNS only; see README §2). Using the production record would power off every production host when the test writes `KILL`.
+3. Create a test edit token (Zone / DNS / Edit, this zone only, **client IP restricted** to the development machine, **short TTL**). Cloudflare cannot restrict a token to one record, so this token could also change the production record. It stays on the development machine; the VM only gets the read token.
+4. `cp tests/.env.example tests/.env` and fill it in. `tests/.env` is ignored by git. To use a file elsewhere, set `SCUTTLE_E2E_ENV=/path/to/env`.
 
-### 2.1 Lima
-
-```bash
-brew install lima
-```
-
-### 2.2 テスト専用の TXT レコード
-
-本番と同じゾーンに、**本番とは別名**の TXT レコードを作る。作り方と Record ID の取得は [README §2.1 / §2.4](../README.md#2-cloudflare-の準備) と同じ (Content `OK`、TTL 1 min、DNS only)。本番レコードを使うと、テストの KILL で本番ノードが落ちる。
-
-### 2.3 テスト用 Edit トークン (scuttle-test-edit)
-
-`tests/flag.sh` が KILL / OK を書き込むのに使う。
-
-| 項目 | 値 |
-|---|---|
-| 権限 | Zone / DNS / Edit |
-| Zone Resources | Include / Specific zone / 対象ゾーン |
-| Client IP Address Filtering | Mac の送信元 IP に限定 |
-| TTL | 短く (テスト期間だけ) |
-
-Cloudflare はレコード単位のスコープを持たないので、このトークンは本番レコードも書き換えられる。Client IP 制限と短い TTL を付け、Mac 側 (`tests/.env`) にだけ置く。VM には Read トークンしか渡らない。
-
-### 2.4 tests/.env
-
-```bash
-cp tests/.env.example tests/.env
-$EDITOR tests/.env   # テスト用レコードの名前/ID、Zone ID、Read トークン、テスト用 Edit トークン
-```
-
-`tests/.env` は gitignore 済み。
-
----
-
-## 3. 実行
+### Running
 
 ```bash
 ./tests/e2e.sh all
 ```
 
-最後に `passed=N failed=0` が出れば成功 (失敗があると終了コードが非ゼロ)。`all` は以下を上から順に実行する。
+It ends with `passed=N failed=0` and exits non-zero on any failure. `all` runs these stages in order:
 
-| ステージ | 内容 |
+| Stage | What it does |
 |---|---|
-| `vm` | Ubuntu 24.04 VM を作成・起動する (存在すれば起動のみ) |
-| `setup` | VM 内に loop デバイス上の LUKS ボリューム (利用者プロセス付き) と Vault dev コンテナを用意する |
-| `deploy` | リポジトリを VM にコピーし、テスト用 `.env` と `tests/profile.sh` (VM 用ノードスクリプト) で `install.sh`。`agent.sh --once` が API 経由で `OK` を読めることを確認 |
-| `stage-a` | `fire.sh --no-poweroff` を 2 回実走。通常経路 (`cryptsetup close` 成功) と、ブロックデバイスを握らせた強制経路 (`dmsetup remove --force` が crypt テーブルを error target に差し替える) |
-| `stage-c` | `/etc/hosts` で `api.cloudflare.com` を潰して DoH 経路、`cloudflare-dns.com` も潰して fail-open |
-| `stage-b` | agent 稼働中に `flag.sh kill` → VM が数秒で電源断 → 再起動 → 前回ブートの journal で全工程を確認 → `decision=stale` で落ちない → `flag.sh ok` |
+| `vm` | Create and start an Ubuntu 24.04 VM (only start it if it exists) |
+| `deploy` | Build the package inside the VM, install it, install the test hooks and configuration, run `scuttle check`, start the agent, and read the flag with `scuttle status` |
+| `stage-a` | `scuttle fire --dry-run --no-poweroff` and `scuttle fire --no-poweroff`, a missing configuration, and an untrusted hook |
+| `stage-c` | Block `api.cloudflare.com` in `/etc/hosts` (DoH), then also the DoH resolver (fail-open), then remove the token file (DoH, picked up without a restart) |
+| `stage-b` | With the agent running, `flag.sh kill` → the VM powers off → restart → check the previous boot's journal and the hook log → `decision=stale` → `flag.sh ok` |
 
-ステージは個別にも実行できる。
+Stages can also run on their own:
 
 ```bash
 ./tests/e2e.sh stage-a
-./tests/e2e.sh deploy 1     # dry-run (SCUTTLE_DRY_RUN=1) で導入し直す
-./tests/e2e.sh destroy      # VM を削除する
+./tests/e2e.sh deploy 1     # reinstall with dry_run = true
+./tests/e2e.sh destroy      # delete the VM
 ```
 
----
-
-## 4. 手動操作
-
-テスト用レコードの値を見る・切り替える (Mac 側):
+### Manual control of the test record
 
 ```bash
-./tests/flag.sh show        # 現在の値 (Read トークン)
-./tests/flag.sh kill        # "KILL:<現在時刻>" を書く (iPhone の KILL と同じ)
-./tests/flag.sh ok          # "OK" に戻す
+./tests/flag.sh show        # current value (read token)
+./tests/flag.sh kill        # write "KILL:<now>"
+./tests/flag.sh ok          # write "OK"
 ```
 
-VM 内の使い捨て環境の状態を見る・作り直す:
+### Notes
 
-```bash
-limactl shell scuttle-test -- sudo bash -s status < tests/vm-setup.sh   # mapper / mount / Vault の状態
-limactl shell scuttle-test -- sudo bash -s reopen < tests/vm-setup.sh   # 発動後に LUKS と Vault dev を作り直す
-```
-
----
-
-## 5. 注意
-
-- テストが途中で失敗したら、`./tests/flag.sh show` でテスト用レコードが `KILL` のまま残っていないか確認し、残っていれば `./tests/flag.sh ok` で戻す
-- Lima (vz) はゲストが自分で電源を切っても `limactl list` を `Running` のまま保持する。`e2e.sh` はホストエージェントのログ (`~/.lima/<VM>/ha.stderr.log`) で停止を検知し、`limactl stop -f` してから起動し直す
-- VM の名前は `tests/.env` の `SCUTTLE_TEST_VM` で変えられる (既定 `scuttle-test`)。VM の hostname は `lima-<名前>` になり、これがノードスクリプト名になる
-
----
-
-## 6. ファイル
-
-| ファイル | 役割 |
-|---|---|
-| `e2e.sh` | テスト本体 (Mac 側で実行) |
-| `vm-setup.sh` | VM 内で root として実行し、使い捨ての LUKS ボリューム・Vault dev・利用者プロセスを用意する |
-| `profile.sh` | VM 用ノードスクリプト。deploy 時に `profiles/lima-<VM 名>.sh` として配置される |
-| `flag.sh` | テスト用レコードの読み書き (Mac 側で実行) |
-| `.env.example` | `tests/.env` の雛形 |
+- If a run stops halfway, check `./tests/flag.sh show` and set the record back with `./tests/flag.sh ok` if it still says `KILL`.
+- Lima (vz) keeps reporting a guest that powered itself off as `Running`. `e2e.sh` detects the power-off in the host agent's log (`~/.lima/<VM>/ha.stderr.log`) and runs `limactl stop -f` before starting the VM again.
+- The VM name can be changed with `SCUTTLE_TEST_VM` in `tests/.env` (default `scuttle-test`).
