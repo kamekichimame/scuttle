@@ -319,7 +319,7 @@ SysRq b                                  last resort: immediate reboot
 - **`reboot(RB_POWER_OFF)`** is the same system call made from scuttle's own process. It covers hosts where the `systemctl` binary is missing or broken.
 - **SysRq `o` and `kernel.poweroff_cmd`.** `o` asks the kernel for an orderly power-off: it first executes `kernel.poweroff_cmd`, which on systemd hosts starts a graceful shutdown. Only if executing that command fails does the kernel itself sync and power off. Writing a nonexistent path first turns `o` into a power-off that does not depend on user space.
 - **SysRq `b`** calls `emergency_restart()`, the most unconditional operation available. It reboots instead of powering off, so RAM stays powered, but a host whose storage is encrypted stops at the passphrase prompt. It is better than staying up.
-- `kernel.sysrq` MUST allow `s` (16), `u` (32), and `o`/`b` (128) for the SysRq steps to work. `scuttle check` MUST warn otherwise. The primary path works without SysRq.
+- The SysRq steps write to `/proc/sysrq-trigger` as root. `kernel.sysrq` restricts only SysRq from the keyboard, so hardening that sets it to `0` does not affect them, and scuttle MUST NOT require any particular value. They need a kernel with SysRq support (`/proc/sysrq-trigger` exists); `scuttle check` MUST warn when it does not. The primary path works without SysRq.
 - **Known limit**: on a kernel without a power-off handler (some virtual machines without ACPI power-off), `reboot(RB_POWER_OFF)` halts: the CPU stops, but RAM stays powered. Common x86 servers and cloud instances are not affected.
 
 ---
@@ -373,7 +373,7 @@ The configuration decides which executables run as root and may contain secrets.
 All commands accept `--config PATH`.
 
 - `scuttle status` MUST NOT fire, whatever the flag says. It is a read-only diagnostic.
-- `scuttle check` MUST verify: the configuration (§8), its protection (§8.2), each hook's trust (§4.5) and `check` result, a live read through each configured path, the read token's availability, clock synchronization, `kernel.sysrq`, the presence of `systemd-run` and `systemctl`, and whether it runs as root. It MUST NOT change anything.
+- `scuttle check` MUST verify: the configuration (§8), its protection (§8.2), each hook's trust (§4.5) and `check` result, a live read through each configured path, the read token's availability, clock synchronization, SysRq support (`/proc/sysrq-trigger`), the presence of `systemd-run` and `systemctl`, and whether it runs as root. It MUST NOT change anything.
 
 ---
 

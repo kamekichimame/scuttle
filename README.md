@@ -18,7 +18,6 @@ The design and the reasons behind it are in [DESIGN.md](DESIGN.md). This README 
 
 - Debian 12 or later, or Ubuntu 24.04 or later, with systemd (the package needs `python3` 3.11 or later)
 - A synchronized clock (`timedatectl` shows `System clock synchronized: yes`). Trigger and boot times are compared
-- `kernel.sysrq` allowing sync, remount read-only and power-off: `cat /proc/sys/kernel/sysrq` is `1`, or a value containing bits 16, 32 and 128. Ubuntu's default 176 and Debian's default 438 both work
 - Swap disabled or encrypted. Unencrypted swap can hold key material; scuttle cannot help with that
 - Whatever your hooks need (for example `cryptsetup`)
 
@@ -116,7 +115,7 @@ The configuration decides what runs as root. It must be owned by root and must n
 sudo scuttle check
 ```
 
-`check` validates the configuration and its permissions, reads the flag through each path, runs every hook with `check`, and looks at the clock and `kernel.sysrq`. It changes nothing. Fix every `FAIL`; read every `WARN`.
+`check` validates the configuration and its permissions, reads the flag through each path, runs every hook with `check`, and looks at the clock and SysRq support. It changes nothing. Fix every `FAIL`; read every `WARN`.
 
 ```bash
 sudo systemctl start scuttle-agent
@@ -282,7 +281,7 @@ Forgetting step 1 does not power hosts off again: a `KILL` older than the host's
 | KILL pressed but `decision=stale` | The host clock is off (`timedatectl`), or the trigger did not write an ISO 8601 time |
 | `hook ...: not run:` | The hook or a directory above it is not owned by root, or is writable by others. `scuttle check` lists the details |
 | A hook did not finish | `sudo journalctl -u scuttle-fire -b -1`. Power-off still cleared the keys |
-| `check` warns about `kernel.sysrq` | Add `kernel.sysrq = 176` to a file in `/etc/sysctl.d/`. Power-off itself works without it, but the sync and the SysRq fallbacks do not |
+| `check` warns that `/proc/sysrq-trigger` is missing | The kernel was built without SysRq support. Power-off still works through `systemctl poweroff -ff` and `reboot(2)`; only the sync, read-only remount and SysRq fallbacks are skipped. `kernel.sysrq` (often `0` after OS hardening) does not matter: it restricts only the keyboard |
 
 ---
 
